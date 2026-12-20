@@ -104,7 +104,7 @@ Check:
 ```bash
 docker stats --no-stream $(docker compose ps -q)
 
-docker compose logs --since=15m app app2 nginx redis
+docker compose logs --since=15m app app2 nginx redis redis2 redis3
 ```
 
 Identify resource pressure or dependency failures before
@@ -112,8 +112,7 @@ changing resource limits or restarting containers.
 
 ## 6. Failed Deployment
 
-The CI/CD deployment script attempts automatic rollback
-when deployment validation fails.
+The deployment script rolls back touched instances while rollback is armed. Later failures in the CI wrapper require operator review. See the [deployment boundaries](../ci-cd/pipeline.md).
 
 Review the deployment.log artifact in GitLab.
 
@@ -172,7 +171,11 @@ the affected monitoring component.
 After Docker and the host network have recovered, confirm the original private .env, bind paths and all persistent volumes are present before starting the deployment.
 
 ```bash
-./scripts/setup/bootstrap.sh
+docker compose ps -a
+# Only when the original stopped containers are present
+docker compose start
+bash scripts/validation/redis-ha.sh check
+bash scripts/validation/verify-lab.sh
 ```
 
 Validate application connectivity and persistent storage.

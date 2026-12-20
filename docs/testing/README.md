@@ -22,6 +22,10 @@ Take a verified backup, allow a temporary outage and run one drill at a time. Ve
 | `bash scripts/validation/redis-ha.sh drill` | Elected Redis primary outage |
 | `bash tests/performance/test-redis-failover-under-load.sh --run` | Elected primary outage under k6 load. Omit --run to prepare the image. |
 
-## Historical reports
+## Evidence and interpretation
 
-The [Sentinel measurements](sentinel-results.md) and earlier reports in this directory predate the layout change. Earlier standalone counts and acceptance decisions apply only to those runs. Store new raw evidence under the ignored docs/testing/evidence directory.
+Start with the [acceptance record](final-acceptance.md), [Sentinel timeline](sentinel-results.md) and [isolated restore results](backup-restore-results.md). The [operations guide](../runbooks/operations.md) describes the controlled restart. Other results files retain earlier experiments.
+
+For Redis load tests, inspect `docs/testing/evidence/redis-ha/<run-id>/`. Compare `report.json` with `summary.json`, then align `events.log`, `write-probes.log`, `resources.log` and the three application snapshots. Probe offsets are milliseconds from the stop procedure. CI copies evidence under `ha-results/evidence/`. The restore record is `backup-restore/restore-result.txt` under the evidence root. Raw evidence is ignored by Git.
+
+The [HA scenario](../../tests/performance/scenarios/ha-load.js) imports the HTTP, latency and check thresholds from [mixed.js](../../tests/performance/scenarios/mixed.js). It uses constant VUs and does not import the arrival-rate test's dropped-iteration threshold. Exit 99 means a threshold failed even if the final smoke tests pass.

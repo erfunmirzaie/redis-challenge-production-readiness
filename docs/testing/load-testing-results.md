@@ -1,5 +1,7 @@
 # Load Testing Results
 
+> Historical run. See the [current acceptance record](final-acceptance.md) for the Sentinel deployment at `cc43aff`. Evidence paths below refer to operator files outside Git.
+
 ## Tool
 
 k6 v1.0.0

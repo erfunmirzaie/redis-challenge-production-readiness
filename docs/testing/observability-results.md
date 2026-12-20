@@ -1,5 +1,7 @@
 # Observability Validation
 
+> Historical run. See the [current acceptance record](final-acceptance.md) for the Sentinel deployment at `cc43aff`. Evidence paths below refer to operator files outside Git.
+
 ## Components
 
 - Prometheus 3.5.4

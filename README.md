@@ -1,53 +1,59 @@
-# Shop Catalog · Redis Sentinel lab
+# Shop Catalog | Redis Sentinel lab
 
-Two .NET 10 replicas serve product and cart requests behind Nginx. Three Sentinels elect a primary from three Redis nodes. All 16 services share one Docker host. A host failure takes the entire lab offline.
+This lab tests how a .NET 10 catalog and shopping cart behave when the Redis primary stops under load. Nginx distributes traffic between two application instances. Three Sentinels monitor three Redis nodes on a single Linux host.
 
-**Already running the lab?** Read the [migration guide](docs/runbooks/migration.md) before changing files. Both layouts use the same Compose project, ports and volumes.
+**Last verified revision `cc43aff` · 20 December 2026.** During a five-minute drill with 50 virtual users, 73 of 20,348 HTTP requests failed (0.359%). The test observed a successful cart write and the original item 8.196 seconds after starting the stop procedure. Both replicas reconnected. See the [acceptance record](docs/testing/final-acceptance.md) for thresholds, evidence and limits.
 
 ## Start a fresh lab
 
-Use a clean Linux amd64 host with Docker Compose v2, Bash, curl, Python 3 and OpenSSL. Reserve the subnet `172.29.231.0/24`. Run commands from the repository root.
+Use Linux amd64 with Docker Engine, Compose v2 with `--wait` support, Bash, curl, OpenSSL and Python 3.8+. Reserve `172.29.231.0/24` and the loopback ports below. Run commands from the repository root. GitLab is optional.
 
-    bash scripts/setup/bootstrap.sh
+**Existing deployment?** Follow the [migration guide](docs/runbooks/migration.md) first. Two copies of the repository share the same Compose project name, ports and volume names.
 
-Bootstrap generates credentials for a new lab, builds the original app from the repository root if needed, starts Compose and validates the stack. For offline use pre-stage all images including the app. The dashboard and 16 Prometheus rules are already provisioned. No monitoring installer is required.
+```bash
+bash scripts/setup/bootstrap.sh
+bash scripts/validation/redis-ha.sh primary
+curl -fsS http://127.0.0.1:8081/api/products/1
+```
 
-- Application http://localhost:8081/health/ready
-- Grafana http://localhost:3001/d/shop-redis-ha
-- Prometheus http://localhost:9091/alerts
-- Alertmanager http://localhost:9094
+Bootstrap creates a private `.env` if missing, builds the default application image if absent, pulls missing dependencies and verifies the stack. Keep the generated credentials with the volumes. A cached application tag is reused. Rebuild it explicitly after source changes. For offline use, preload all images including the built application. Keep port 8081 for the supplied drills.
 
-## Routine checks
+| Local interface | What to check |
+|---|---|
+| [API readiness](http://127.0.0.1:8081/health/ready) | Redis PING succeeds. Verify writes separately with the cart smoke test. |
+| [Grafana](http://127.0.0.1:3001/d/shop-redis-ha) | Sign in as `admin` with the private Grafana password. Review roles, links and memory. |
+| [Prometheus](http://127.0.0.1:9091/targets) | Expect 13 healthy targets after discovery. |
+| [Alertmanager](http://127.0.0.1:9094) | Inspect local alerts. No external notification destination is configured. |
 
-    bash scripts/validation/verify-lab.sh
-    bash scripts/validation/redis-ha.sh primary
-    bash scripts/validation/redis-ha.sh check
-    bash scripts/backup/backup-redis.sh
+## Verify an existing deployment
 
-For restore verification use a known unexpired cart present at snapshot time. Supply the backup directory printed above, cart ID and quantity of product 1.
+```bash
+bash scripts/validation/redis-ha.sh check
+bash scripts/validation/verify-lab.sh
+```
 
-    bash tests/integration/test-redis-restore.sh "$BACKUP_DIR" "$CART_ID" "$QUANTITY"
+The full check exercises a temporary cart. Expect 16 running services, a primary with two linked replicas, Sentinel quorum, three HTTP probes, three Sentinel TCP probes and passing API checks. Use the [incident runbook](docs/runbooks/README.md) if a check fails.
 
-## Disruptive drills
+## Run a recovery exercise
 
-Only run one at a time in a dedicated lab. Take a verified backup and allow a temporary outage. The first command stops the elected primary. The second prepares k6. The third stops the elected primary after about two minutes of a five-minute, 50-VU mixed workload. The last checks the recovered stack.
+Use an isolated lab and a verified backup. Stop concurrent deployments and other drills. The load drill stops the elected primary and can interrupt requests. Run the first command without `--run` to prepare k6 without stopping Redis. Local execution needs `flock`.
 
-    bash scripts/validation/redis-ha.sh drill
-    bash tests/performance/test-redis-failover-under-load.sh
-    bash tests/performance/test-redis-failover-under-load.sh --run
-    bash scripts/validation/verify-lab.sh
+```bash
+bash tests/performance/test-redis-failover-under-load.sh
+bash tests/performance/test-redis-failover-under-load.sh --run
+bash scripts/validation/verify-lab.sh
+```
 
-Results go to docs/testing/evidence/redis-ha. Keep logs and snapshots private. If interrupted check docker compose ps -a and restart the stopped service. See the [historical HA results](docs/testing/sentinel-results.md) for measurements taken before this refactor.
+Inspect the run directory printed by the script. A passing threshold can include failed requests. Review write probes through rejoin. Keep raw logs, RDBs and credentials private.
 
 ## Repository guide
 
-| Area | Purpose |
+| Task | Guide |
 |---|---|
-| `src/` and `tests/Shop.Catalog.Tests/` | [Application and API](docs/architecture/application.md). Run `dotnet test Shop.Catalog.slnx` with the .NET 10 SDK. |
-| `infrastructure/` | [Redis topology](docs/architecture/redis-ha.md), Nginx and optional GitLab services |
-| `observability/` | Prometheus rules, Blackbox probes, Alertmanager and Grafana dashboards |
-| `scripts/` | Setup, deployment, backup and validation. See [operations](docs/runbooks/operations.md) and [incident recovery](docs/runbooks/README.md). |
-| `tests/integration/` and `tests/performance/` | [Lab tests and reports](docs/testing/README.md) |
-| `.gitlab/ci/` | [Runner setup](docs/ci-cd/setup.md) and [pipeline behavior](docs/ci-cd/pipeline.md) |
+| Explore endpoints or run .NET tests | [Application](docs/architecture/application.md) |
+| Understand elections, write policy and failure domains | [Redis architecture](docs/architecture/redis-ha.md) |
+| Back up, validate a restore or restart the stack | [Operations](docs/runbooks/operations.md) |
+| Configure the runner and release an image | [GitLab setup](docs/ci-cd/setup.md) · [Pipeline and rollback](docs/ci-cd/pipeline.md) |
+| Reproduce tests and interpret results | [Test guide](docs/testing/README.md) · [Failover evidence](docs/testing/sentinel-results.md) · [Restore evidence](docs/testing/backup-restore-results.md) |
 
-Keep the private `.env`, RDB files and raw test evidence outside Git. Store backups off-host.
+A single host, Docker daemon and ingress remain shared failure points. The lab demonstrates process recovery with asynchronous replication. Host loss and production recovery objectives remain untested.

@@ -1,38 +1,23 @@
-# Redis Backup and Restore Validation
+# Backup and isolated restore | cc43aff
 
-## Backup Strategy
+The [backup script](../../scripts/backup/backup-redis.sh) resolves the current primary, requests BGSAVE and waits for a successful, newer snapshot. A temporary hard link pins the RDB during validation and export. The script checks Redis process identity and role, confirms the selected primary again and writes a SHA-256 manifest. This avoids opening a temporary replication connection for export. The earlier replication-based export was associated with an unexpected Sentinel replica entry.
 
-Redis uses AOF persistence and a named Docker volume.
+The [restore test](../../tests/integration/test-redis-restore.sh) verifies the manifest, streams the file into a network-isolated Redis container and verifies the transferred bytes. It checks PONG, cart type, product 1 quantity and a positive TTL. See [reproduction steps](../runbooks/operations.md).
 
-Independent RDB backups are created using redis-cli --rdb.
-Backups are stored outside the Git repository with
-restricted file permissions.
+| Observation | CI job 74 | Before controlled restart |
+|---|---:|---:|
+| Cart | ci-restore-74 | cold-start-1797781611 |
+| Primary at snapshot | redis | redis3 |
+| RDB keys / already expired | 10 / 0 | 10 / 1 |
+| Restored keys | 10 | 9 |
+| Expected / observed quantity | 25 / 25 | 99 / 99 |
+| Remaining TTL (seconds) | 86,393 | 86,360 |
+| Observed startup (ms) | 1,883 | 1,732 |
+| Network | none | none |
+| Validation | PASS | PASS |
 
-## Validation Results
+Expiration continues while a snapshot is offline. The expired key accounts for the second count difference. The test samples one cart and does not compare every key.
 
-| Test | Result |
-|---|---|
-| RDB validation | PASS |
-| SHA-256 checksum | PASS |
-| Isolated Redis startup | PASS |
-| Restored keys | 2 |
-| Expected cart quantity | 9 |
-| Restored cart quantity | 9 |
-| Remaining TTL | 86308 seconds |
-| Observed restore startup time | 236ms |
-| Original application smoke tests | PASS |
+Timing begins before container creation and ends after the first observed PONG. It includes transfer and polling, excludes subsequent cart checks and does not measure application recovery. Before the timing fix, CI reported seconds as milliseconds. Discard those duration fields.
 
-## Limitations
-
-- Backups are stored locally and are not encrypted.
-- Offsite backup storage is not implemented.
-- Backup scheduling is not implemented.
-- Full live environment restoration is not tested.
-- Production RPO and RTO are not established.
-
-The measured startup time is not the complete
-application recovery time.
-
-## Evidence
-
-- evidence/backup-restore/restore-result.txt
+The test uses 256 MiB of temporary filesystem space and a 512 MiB container memory limit. Check capacity before testing larger backups. CI removes the temporary snapshot. Operators must arrange scheduling, encryption, retention and off-host copies separately.

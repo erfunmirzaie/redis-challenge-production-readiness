@@ -42,4 +42,16 @@ The drill confirms replication of a temporary key, stops the elected primary, ch
 - Monitor all three exporters and TCP probes. TCP reachability does not prove quorum. Run the authenticated check for quorum and replication. Alertmanager currently has a local receiver with no notification destination.
 - CartStore performs HSET and EXPIRE separately. A failure between them can leave a cart without its intended TTL. Consider an atomic server-side operation. Cache and carts share 256 MB with noeviction. Monitor memory and write errors. AOF and replication do not replace off-host backups.
 - Restrict backend access. This lab uses a shared password without TLS. Review ACLs, encryption and secret rotation before production.
-- Local validation used six Redis 6.2.14 processes on loopback with adapted addresses and the container entrypoint bypassed. Failover, key retention, writes and former-primary rejoin passed. Docker Redis 7.4.12, .NET 10, metrics and HTTP integration still require the above lab run. Review [later operator results](../testing/sentinel-results.md) separately.
+
+## How a returning node chooses its role
+
+[The entrypoint](../../infrastructure/redis/start.sh) starts Sentinel independently. Fresh Sentinel volumes initially monitor 172.29.231.11. With retained volumes, the recorded primary can be any of the three data nodes.
+
+1. Each data node checks its local address against the three fixed Compose IPs.
+2. It asks all three Sentinels for the address of `shopmaster`. At least two responses must name the same known IP on port 6379. With no agreement, startup waits and retries.
+3. Before Redis starts, the script removes stale replica directives from the persisted configuration. It sets `replicaof` on every node except the selected primary. This preserves the remaining settings.
+4. Verify the actual roles, replica links and a cart write after startup. A server may answer PING before replicas finish syncing.
+
+Matching address replies are a startup check. Stale Sentinel state or a partition can still produce an unsafe decision. Preserve all Sentinel volumes, verify any proposed seed against current data and keep writers stopped during ambiguous recovery. Never reset a majority of Sentinel volumes to force startup.
+
+Nginx retries upstream connection errors and timeouts with up to two attempts. Its configured policy does not retry application HTTP 503 responses. With `Cache__FailOpen=false`, product requests can fail during Redis outages as well as cart writes. See [measured behavior](../testing/sentinel-results.md).

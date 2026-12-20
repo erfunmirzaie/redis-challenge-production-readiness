@@ -33,13 +33,13 @@ Wait for the GitLab service to become healthy.
 
 ## 3. Create Project
 
-Create a private project named redis-challenge-simple.
+Use a private project. The example uses `root/redis-challenge`. Substitute your namespace and project path. The Compose project and runner tag remain `redis-challenge-simple`.
 
 Do not initialize the repository with a README.
 
 ```bash
 git remote add local-gitlab \
-  http://localhost:8929/root/redis-challenge-simple.git
+  http://localhost:8929/root/redis-challenge.git
 ```
 
 ## 4. Prepare Runner Images
@@ -121,8 +121,13 @@ The application environment must already be running.
 
 ## 9. Execute Pipeline
 
+For an existing project, merge reviewed changes through its usual approval process. Check the pipeline on the protected target branch. A local branch can lag behind its remote even when a detached checkout is current.
+
 ```bash
-git push -u local-gitlab production-readiness-docker
+git status --short
+git log -1 --oneline
+# Initial publication to a new project only, after reviewing HEAD
+git push local-gitlab HEAD:refs/heads/production-readiness-docker
 ```
 
 Stages:

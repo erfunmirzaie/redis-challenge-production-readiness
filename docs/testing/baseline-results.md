@@ -1,5 +1,7 @@
 # Baseline Container and Failure Testing
 
+> Historical run. See the [current acceptance record](final-acceptance.md) for the Sentinel deployment at `cc43aff`. Evidence paths below refer to operator files outside Git.
+
 ## Architecture
 
 One application container and one persistent Redis container.
