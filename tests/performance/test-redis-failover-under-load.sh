@@ -20,7 +20,10 @@ echo "Report directory: $out"
 name="shop-k6-$id"
 cart="http://127.0.0.1:8081/api/carts/ha-$id"
 old='' stopped=0 load='' stats='' probe=''
-log(){ echo "$(date -u +%FT%T.%3NZ) $*" | tee -a "$out/events.log"; }
+# Use a monotonic clock for durations and UTC wall time only for event labels.
+monotonic_ms() { python3 -c 'import time; print(time.monotonic_ns() // 1000000)'; }
+utc_timestamp() { python3 -c 'from datetime import datetime, timezone; print(datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"))'; }
+log(){ local stamp; stamp=$(utc_timestamp) || return; printf '%s %s\n' "$stamp" "$*" | tee -a "$out/events.log"; }
 cleanup(){
   rc=$?
   set +e
@@ -68,10 +71,11 @@ for node in redis redis2 redis3; do
 done
 alive
 log "Stopping $old"
-start=$(date +%s%3N)
+start=$(monotonic_ms)
 (while :; do
   if put 3 2; then result=204; else result=failed; fi
-  echo "$(( $(date +%s%3N)-start )) $result"
+  now=$(monotonic_ms)
+  echo "$((now-start)) $result"
   sleep 0.5
 done) >"$out/write-probes.log" &
 probe=$!
@@ -81,10 +85,12 @@ end=$((SECONDS+100))
 until new=$(ha primary 2>>"$out/poll.log") && [[ "$new" != "$old" ]]; do
   alive; ((SECONDS<end)); sleep 1
 done
-elapsed=$(( $(date +%s%3N)-start ))
+now=$(monotonic_ms)
+elapsed=$((now-start))
 log "Observed primary $new after ${elapsed}ms"
 until put 3 2 && readcart; do alive; ((SECONDS<end)); sleep 1; done
-log "Confirmed API write and original cart item after $(( $(date +%s%3N)-start ))ms"
+now=$(monotonic_ms)
+log "Confirmed API write and original cart item after $((now-start))ms"
 alive
 bash scripts/validation/smoke-test.sh
 apps >"$out/apps.during"
