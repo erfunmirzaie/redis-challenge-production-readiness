@@ -214,7 +214,7 @@ deploy-application:
     - |
       set -euo pipefail
 
-      bash sentinel-ha/ci/lab.sh deploy 2>&1 |
+      bash .gitlab/ci/lab.sh deploy 2>&1 |
         tee deployment.log
 
   artifacts:
@@ -226,7 +226,7 @@ deploy-application:
 validate-infrastructure:
   stage: validate
   script:
-    - bash sentinel-ha/ci/lab.sh validate
+    - bash .gitlab/ci/lab.sh validate
 
 .lab-drill:
   stage: drills
@@ -245,14 +245,14 @@ validate-infrastructure:
 redis-failover:
   extends: .lab-drill
   script:
-    - bash sentinel-ha/ci/lab.sh failover
+    - bash .gitlab/ci/lab.sh failover
 
 redis-load:
   extends: .lab-drill
   script:
-    - bash sentinel-ha/ci/lab.sh load
+    - bash .gitlab/ci/lab.sh load
 
 redis-restore:
   extends: .lab-drill
   script:
-    - bash sentinel-ha/ci/lab.sh restore
+    - bash .gitlab/ci/lab.sh restore

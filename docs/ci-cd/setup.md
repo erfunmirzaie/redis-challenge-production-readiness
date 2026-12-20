@@ -5,8 +5,10 @@ and a dedicated Docker executor.
 
 ## 1. Prepare Application Environment
 
+For a fresh host only. For an existing lab follow the [migration guide](../runbooks/migration.md) and retain the current runner mount.
+
 ```bash
-./scripts/bootstrap.sh
+./scripts/setup/bootstrap.sh
 ```
 
 ## 2. Start GitLab
@@ -43,7 +45,7 @@ git remote add local-gitlab \
 ## 4. Prepare Runner Images
 
 ```bash
-./scripts/prepare-runner-images.sh
+./scripts/setup/prepare-runner-images.sh
 ```
 
 ## 5. Build CI Toolbox
@@ -65,6 +67,7 @@ Configure:
 
 - Tag: redis-challenge-simple
 - Run untagged jobs: disabled
+- Protected runner, concurrency 1. Protect production-readiness-docker before pushing.
 
 Run the following command from the repository root and
 enter the runner authentication token interactively.
@@ -112,7 +115,7 @@ Create:
 
 | Variable | Value |
 |---|---|
-| DEPLOY_DIR | Absolute repository path on the deployment host |
+| DEPLOY_DIR | Absolute live directory containing compose.yaml and .env, mounted read-write at the identical path. Mark the variable protected. |
 
 The application environment must already be running.
 
@@ -126,12 +129,14 @@ Stages:
 
 | Stage | Job |
 |---|---|
+| validate | validate-infrastructure |
 | test | unit-test |
 | build | build-image |
 | publish | publish-image |
 | deploy | deploy-application |
+| drills | redis-failover, redis-load, redis-restore |
 
-The final deployment job requires manual approval.
+Deployment requires manual approval. Drills are optional and can disrupt service. Read the [pipeline guide](pipeline.md).
 
 ## 10. Controlled Rollback Drill
 

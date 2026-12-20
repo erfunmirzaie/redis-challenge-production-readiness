@@ -6,3 +6,8 @@ modules:
       method: GET
       preferred_ip_protocol: ip4
       valid_status_codes: [200]
+  sentinel_tcp:
+    prober: tcp
+    timeout: 3s
+    tcp:
+      preferred_ip_protocol: ip4

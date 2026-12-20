@@ -7,9 +7,9 @@ verification using Docker Compose.
 
 ## Automation
 
-- scripts/bootstrap.sh
-- scripts/verify-lab.sh
-- scripts/capture-deployment-state.sh
+- scripts/setup/bootstrap.sh
+- scripts/validation/verify-lab.sh
+- scripts/deployment/capture-deployment-state.sh
 
 ## Results
 
