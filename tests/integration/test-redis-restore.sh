@@ -38,7 +38,9 @@ echo "========== VALIDATE BACKUP =========="
 
 echo "========== START ISOLATED REDIS =========="
 
-START_MS=$(date +%s%3N)
+# Measure container creation, RDB transfer and readiness polling, not wall time.
+monotonic_ms() { python3 -c 'import time; print(time.monotonic_ns() // 1000000)'; }
+START_MS=$(monotonic_ms)
 
 CID=$(docker create --pull never --network none \
     --user redis --entrypoint /bin/sh --workdir /tmp \
@@ -86,7 +88,7 @@ if [[ "$READY" != 1 ]]; then
     exit 1
 fi
 
-END_MS=$(date +%s%3N)
+END_MS=$(monotonic_ms)
 
 RESTORE_TIME_MS=$((END_MS - START_MS))
 
