@@ -34,9 +34,67 @@ Record a known cart, product 1 quantity and expiry. Run the backup command in th
 
 For live data loss stop writers and preserve all current volumes. Restore into an isolated environment, verify data and expiry, reconcile any later writes and approve cutover before reconnecting clients. Never overwrite the active AOF volumes with an unverified RDB.
 
-## Planned recreation
+## Verify a backup and restart the existing stack
 
-Record the current primary and test cart, verify a fresh backup, and schedule downtime. Use docker compose down without volume removal, then docker compose up -d --wait --wait-timeout 180. Compare roles, cart and TTL. Run the full lab check. Never start the standalone root stack against the same volumes.
+Use Bash in the deployed root. Keep the same shell for both blocks. Pause other drills and deployments. The first block creates a disposable cart and checks it on every node. The backup directory must be new. Keep a protected copy off-host before a disruptive exercise.
+
+```bash
+CART_ID="restart-$(date +%s)-$$"
+BACKUP_DIR="$HOME/.local/share/redis-challenge-simple/backups/$CART_ID"
+cart_url="http://127.0.0.1:8081/api/carts/$CART_ID"
+check_cart() {
+  curl -fsS --max-time 10 "$cart_url" |
+    python3 -c 'import json,sys; items=json.load(sys.stdin)["items"]; sys.exit(0 if any(i["productId"]==1 and i["quantity"]==99 for i in items) else 1)' || return 1
+  for node in redis redis2 redis3; do
+    value=$(docker compose exec -T "$node" sh -ec '
+      REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli --raw HGET "$1" 1
+    ' sh "shop:cart:$CART_ID") || return 1
+    printf '%s quantity=%s\n' "$node" "$value"
+    [[ "$value" == 99 ]] || return 1
+  done
+}
+(
+  set -euo pipefail
+  bash scripts/validation/redis-ha.sh check
+  curl -fsS --max-time 10 -X PUT -H 'Content-Type: application/json' \
+    -d '{"quantity":99}' "$cart_url/items/1"
+  sleep 2
+  check_cart
+  bash scripts/backup/backup-redis.sh "$BACKUP_DIR"
+  (cd "$BACKUP_DIR" && sha256sum -c SHA256SUMS)
+  bash tests/integration/test-redis-restore.sh "$BACKUP_DIR" "$CART_ID" 99
+)
+```
+
+Proceed only after a successful isolated restore. The next block interrupts all 16 services. It keeps existing containers, image versions and named volumes. Record the original cart ID and primary. Never add a volume removal step.
+
+```bash
+(
+  set -euo pipefail
+  test -s "$BACKUP_DIR/SHA256SUMS"
+  check_cart
+  before=$(bash scripts/validation/redis-ha.sh primary)
+  echo "Before $before, cart $CART_ID"
+  since=$(date -u +%FT%TZ)
+  docker compose stop
+  docker compose ps -a
+  sleep 30
+  docker compose start
+  bash scripts/validation/redis-ha.sh check
+  after=$(bash scripts/validation/redis-ha.sh primary)
+  echo "After $after"
+  docker compose logs --since "$since" redis redis2 redis3 | grep -F '[redis-start]' || true
+  bash scripts/validation/verify-lab.sh
+  check_cart
+  if [[ "$before" != "$after" ]]; then echo "Review Sentinel election logs before reopening traffic"; exit 1; fi
+)
+```
+
+If interrupted after stopping services, inspect `docker compose ps -a` and start the existing stack with `docker compose start`. If nodes wait for a majority, check Sentinel logs, connectivity, credentials and retained volumes. Avoid forcing roles. If both replicas report up but data differs, keep writers blocked and investigate the snapshot and current primary. After successful verification, remove only the test cart with `curl -fsS -X DELETE "$cart_url"`.
+
+## Host checks
+
+Review `sysctl vm.overcommit_memory`, `free -h`, container limits and free space on the volume filesystem before snapshot or sync drills. The recorded host returned 0 and Redis logged an overcommit warning. No host tuning was confirmed. A kernel policy change affects every workload on the host. Review it with the host owner and verify memory headroom before applying it.
 
 ## GitLab
 

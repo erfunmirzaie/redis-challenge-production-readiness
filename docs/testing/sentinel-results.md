@@ -1,4 +1,27 @@
-# Lab results | 20 December 2026
+# Redis failover under load | 20 December 2026
+
+## Final CI run
+
+Job 73 at `cc43aff`, run `20261220T152626Z-324`, used k6 1.0.0 with 50 constant virtual users for five minutes. Each iteration chooses a product read (roughly 80%) or a cart transaction (roughly 20%) and sleeps one second. A cart transaction sends three requests and validates both the read status and body. Request counts and check counts therefore differ.
+
+| CI job | Revision | Failed / total HTTP | Error rate | Failed checks | p95 / p99 (ms) | k6 |
+|---|---|---:|---:|---:|---:|---|
+| 57 | 7d130ac | 304 / 20,468 | 1.485% | 442 | 11.02 / 59.43 | Exit 99 |
+| 65 | 7e7ce79 | 22 / 20,426 | 0.108% | 36 | 6.39 / 54.35 | Exit 0 |
+| 73 | cc43aff | 73 / 20,348 | 0.359% | 96 | 9.06 / 57.80 | Exit 0 |
+
+Job 57 failed the HTTP error and check thresholds. Nginx recorded 304 k6 responses with status 503. Application logs showed socket closures, timeouts and NOREPLICAS. The former primary accepted connections as master for about 10.75 seconds before demotion. These events support a stale-role hypothesis, although the destination of every failed write was not traced. Jobs 65 and 73 passed after [startup role reconciliation](../architecture/redis-ha.md). These observations do not isolate every source of run-to-run variation.
+
+| Job 73 event (UTC) | Observation |
+|---|---|
+| 15:28:36.063 | Stop requested for redis |
+| 15:28:44.207 | redis3 observed as primary after 8,083 ms |
+| 15:28:44.308 | API write and original item verified after 8,196 ms |
+| 15:28:54.768 | Former primary rejoined, about 18.705 s from the logged stop request |
+
+The monotonic intervals include stop and polling overhead. UTC log lines are emitted separately. Earlier CI duration labels were unreliable because the image returned seconds for the millisecond date format. First successful verification does not establish uninterrupted writes. Inspect `write-probes.log` through rejoin. The probe samples individual requests and can miss short interruptions.
+
+## Earlier operator runs
 
 Evidence comes from the operator's terminal output for the original application image shop-catalog-simple:1.0.0, Redis 7.4.12 and k6 1.0.0. These runs precede repackaging. All services ran on one Docker host.
 
@@ -15,7 +38,7 @@ Evidence comes from the operator's terminal output for the original application 
 
 Host failure, multi-host networking, disaster recovery at production data volume and zero data loss remain unverified. Historical tests in this folder cover the standalone environment.
 
-## GitLab and follow-up drills
+### Earlier GitLab and follow-up drills
 
 | Evidence | Outcome |
 |---|---|
@@ -24,5 +47,3 @@ Host failure, multi-host networking, disaster recovery at production data volume
 | Restore | Job 17 validated a 587-byte RDB then lost its temporary container. The operator reported success after replacing the restore script. The original container exit cause is unknown. |
 | Failover at 08:27 UTC | redis3 to redis2. First SDOWN to failover-end took 2.753 s. Two linked replicas, quorum and application checks passed after recovery. |
 | Load drill at 08:33 UTC | First SDOWN 08:33:12.163, sentinel1 elected 08:33:12.344, redis promoted 08:33:13.319, failover ended 08:33:14.426. redis2 converted to replica 08:33:29.677. The 2.263 s interval excludes initial detection and API recovery. |
-
-The supplied load-drill trace contains Sentinel events only. Retrieve the redis-load job status, report.json, events.log and write-probes.log from ha-results before comparing CI latency, errors or recovery with the local run. Manual drills allow failure. Check each job independently.
