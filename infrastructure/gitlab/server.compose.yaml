@@ -1,0 +1,75 @@
+name: redis-challenge-gitlab
+
+services:
+  gitlab:
+    image: gitlab/gitlab-ce:19.6.4-ce.0
+    container_name: redis-challenge-gitlab
+    hostname: localhost
+
+    restart: unless-stopped
+
+    cpus: 4.0
+    mem_limit: 5g
+    memswap_limit: 8g
+    shm_size: 256m
+
+    environment:
+      TZ: Asia/Tehran
+
+      GITLAB_OMNIBUS_CONFIG: |
+        external_url 'http://localhost:8929'
+
+        gitlab_rails['time_zone'] = 'Tehran'
+
+        # Container Registry
+        registry_external_url 'http://localhost:5050'
+        gitlab_rails['registry_enabled'] = true
+        registry['enable'] = true
+
+        # Memory optimization
+        puma['worker_processes'] = 0
+        puma['min_threads'] = 2
+        puma['max_threads'] = 4
+
+        sidekiq['concurrency'] = 5
+
+        # Disable bundled monitoring
+        prometheus_monitoring['enable'] = false
+        prometheus['enable'] = false
+        alertmanager['enable'] = false
+        node_exporter['enable'] = false
+        redis_exporter['enable'] = false
+        postgres_exporter['enable'] = false
+        gitlab_exporter['enable'] = false
+
+        puma['exporter_enabled'] = false
+        sidekiq['metrics_enabled'] = false
+
+        # Disable unused components
+        gitlab_kas['enable'] = false
+        letsencrypt['enable'] = false
+
+        # Local environment security
+        gitlab_rails['gitlab_signup_enabled'] = false
+
+    ports:
+      - "127.0.0.1:8929:8929"
+      - "127.0.0.1:5050:5050"
+
+    volumes:
+      - gitlab-config:/etc/gitlab
+      - gitlab-logs:/var/log/gitlab
+      - gitlab-data:/var/opt/gitlab
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+
+    stop_grace_period: 120s
+
+volumes:
+  gitlab-config:
+  gitlab-logs:
+  gitlab-data:

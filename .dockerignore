@@ -1,0 +1,56 @@
+# Git
+.git
+.gitignore
+
+# Build artifacts
+**/bin/
+**/obj/
+
+# Test artifacts
+**/TestResults/
+**/coverage/
+
+# IDE files
+.vscode/
+.idea/
+.vs/
+**/*.user
+**/*.suo
+
+# Environment and secrets
+.env
+.env.*
+**/.env
+**/*.pem
+**/*.key
+
+# Documentation
+README.md
+docs/
+
+# Infrastructure
+.github/
+infrastructure/
+helm/
+observability/
+load-tests/
+scripts/
+
+# Docker Compose
+compose.yaml
+compose.yml
+docker-compose.yml
+docker-compose.yaml
+
+# Redis HA infrastructure
+sentinel-ha/
+
+# Backups and runtime files
+**/*.tar.gz
+**/*.rdb
+**/*.aof
+**/*.enc
+**/*.log
+**/.env.*
+**/*.p12
+**/*.pfx

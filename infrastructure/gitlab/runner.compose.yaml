@@ -1,0 +1,28 @@
+name: redis-challenge-simple-runner
+
+services:
+  runner:
+    image: gitlab/gitlab-runner:alpine-v19.6.3
+
+    container_name: redis-challenge-simple-runner
+
+    restart: unless-stopped
+
+    network_mode: host
+
+    cpus: 1.0
+    mem_limit: 512m
+
+    volumes:
+      - runner-config:/etc/gitlab-runner
+      - /var/run/docker.sock:/var/run/docker.sock
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  runner-config:
+    name: redis-challenge-simple-runner-config

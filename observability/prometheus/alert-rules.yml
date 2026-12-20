@@ -1,0 +1,74 @@
+groups:
+  - name: shop-catalog
+
+    rules:
+      - alert: ApplicationReplicaDown
+        expr: up{job="shop-catalog"} == 0
+        for: 30s
+        labels:
+          severity: warning
+        annotations:
+          summary: "Application replica is unavailable"
+          description: "{{ $labels.instance }} is not responding to Prometheus."
+
+      - alert: ShopEndpointDown
+        expr: probe_success{job="blackbox"} == 0
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: "Application endpoint is unavailable"
+          description: "Probe failed for {{ $labels.instance }}."
+
+      - alert: BlackboxExporterDown
+        expr: up{job="blackbox"} == 0
+        for: 30s
+        labels:
+          severity: warning
+        annotations:
+          summary: "Blackbox probe scrape failed"
+
+      - alert: RedisUnavailable
+        expr: redis_up{job="redis"} == 0
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: "Redis is unavailable"
+
+      - alert: RedisExporterDown
+        expr: up{job="redis"} == 0
+        for: 30s
+        labels:
+          severity: warning
+        annotations:
+          summary: "Redis exporter is unavailable"
+
+      - alert: HighApplicationLatency
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum by (le) (
+              rate(http_request_duration_seconds_bucket{job="shop-catalog",endpoint=~"/api/.*"}[2m])
+            )
+          ) > 0.5
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Application P95 latency is above 500ms"
+
+      - alert: HighApplicationErrorRate
+        expr: |
+          (
+            (sum(rate(http_requests_received_total{job="shop-catalog",endpoint=~"/api/.*",code=~"5.."}[2m])) or vector(0))
+            /
+            clamp_min(sum(rate(http_requests_received_total{job="shop-catalog",endpoint=~"/api/.*"}[2m])), 0.001)
+          ) > 0.05
+          and
+          sum(rate(http_requests_received_total{job="shop-catalog",endpoint=~"/api/.*"}[2m])) > 1
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Application HTTP 5xx error rate exceeds 5%"

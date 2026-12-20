@@ -1,0 +1,258 @@
+workflow:
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "production-readiness-docker" && $CI_COMMIT_REF_PROTECTED == "true"'
+
+stages:
+  - validate
+  - test
+  - build
+  - publish
+  - deploy
+  - drills
+
+default:
+  image:
+    name: redis-challenge-simple-ci:1.0.0
+    entrypoint: [""]
+
+  tags:
+    - redis-challenge-simple
+
+  interruptible: true
+
+variables:
+  DOCKER_HOST: unix:///var/run/docker.sock
+
+# ==================================================
+# TEST
+# ==================================================
+
+unit-test:
+  stage: test
+  timeout: 15m
+
+  script:
+    - |
+      set -euo pipefail
+
+      echo "========== RUNNER PREFLIGHT =========="
+
+      docker version
+      docker compose version
+
+      test -f "$DEPLOY_DIR/compose.yaml"
+      test -f "$DEPLOY_DIR/.env"
+
+      echo "========== BUILD TEST IMAGE =========="
+
+      TEST_IMAGE="shop-catalog-test:${CI_PIPELINE_ID}"
+
+      trap 'docker image rm "$TEST_IMAGE" >/dev/null 2>&1 || true' EXIT
+
+      docker build \
+        --pull=false \
+        --platform linux/amd64 \
+        --target test \
+        -t "$TEST_IMAGE" \
+        .
+
+      echo "========== EXECUTE UNIT TESTS =========="
+
+      docker run --rm \
+        --entrypoint dotnet \
+        "$TEST_IMAGE" \
+        test tests/Shop.Catalog.Tests/Shop.Catalog.Tests.csproj \
+        --configuration Release \
+        --no-restore
+
+# ==================================================
+# BUILD
+# ==================================================
+
+build-image:
+  stage: build
+  timeout: 15m
+
+  script:
+    - |
+      set -euo pipefail
+
+      IMAGE="${CI_REGISTRY_IMAGE}/shop-catalog:${CI_COMMIT_SHA}-${CI_PIPELINE_ID}"
+
+      echo "========== BUILD APPLICATION IMAGE =========="
+
+      docker build \
+        --pull=false \
+        --platform linux/amd64 \
+        --provenance=false \
+        --sbom=false \
+        -t "$IMAGE" \
+        .
+
+      docker image inspect \
+        --format '{{.Id}}' \
+        "$IMAGE" > build-image-id.txt
+
+      echo "========== IMAGE INFORMATION =========="
+
+      echo "$IMAGE"
+      cat build-image-id.txt
+
+  artifacts:
+    paths:
+      - build-image-id.txt
+    expire_in: 7 days
+
+# ==================================================
+# PUBLISH
+# ==================================================
+
+publish-image:
+  stage: publish
+  timeout: 15m
+
+  dependencies:
+    - build-image
+
+  script:
+    - |
+      set -euo pipefail
+
+      REPOSITORY="${CI_REGISTRY_IMAGE}/shop-catalog"
+
+      IMAGE="${REPOSITORY}:${CI_COMMIT_SHA}-${CI_PIPELINE_ID}"
+
+      EXPECTED_ID=$(cat build-image-id.txt)
+
+      ACTUAL_ID=$(docker image inspect \
+        --format '{{.Id}}' \
+        "$IMAGE")
+
+      test "$EXPECTED_ID" = "$ACTUAL_ID"
+
+      export DOCKER_CONFIG="$(mktemp -d)"
+
+      trap 'rm -rf "$DOCKER_CONFIG"' EXIT
+
+      echo "========== REGISTRY LOGIN =========="
+
+      printf '%s' "$CI_REGISTRY_PASSWORD" |
+        docker login "$CI_REGISTRY" \
+          --username "$CI_REGISTRY_USER" \
+          --password-stdin
+
+      echo "========== PUSH IMAGE =========="
+
+      docker push "$IMAGE" 2>&1 |
+        tee registry-push.log
+
+      DIGEST=$(awk '
+        /digest: sha256:/ {
+          for (i=1; i<=NF; i++) {
+            if ($i == "digest:") print $(i+1)
+          }
+        }
+      ' registry-push.log | tail -1)
+
+      [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+
+      DIGEST_REF="${REPOSITORY}@${DIGEST}"
+
+      echo "========== VERIFY PUBLISHED IMAGE =========="
+
+      docker pull --platform linux/amd64 "$DIGEST_REF"
+
+      PULLED_ID=$(docker image inspect \
+        --format '{{.Id}}' \
+        "$DIGEST_REF")
+
+      test "$EXPECTED_ID" = "$PULLED_ID"
+
+      {
+        echo "PUBLISHED_IMAGE=$IMAGE"
+        echo "PUBLISHED_DIGEST_REF=$DIGEST_REF"
+        echo "PUBLISHED_IMAGE_ID=$PULLED_ID"
+      } > published-image.env
+
+      echo "[PASS] Published image integrity verified."
+
+      docker logout "$CI_REGISTRY"
+
+  artifacts:
+    paths:
+      - registry-push.log
+      - published-image.env
+
+    reports:
+      dotenv: published-image.env
+
+    expire_in: 7 days
+
+# ==================================================
+# ROLLING DEPLOYMENT
+# ==================================================
+
+deploy-application:
+  stage: deploy
+  timeout: 15m
+
+  dependencies:
+    - publish-image
+
+  resource_group: redis-challenge-simple-docker-lab
+
+  interruptible: false
+
+  environment:
+    name: docker-lab
+    url: http://localhost:8081
+
+  when: manual
+  allow_failure: false
+
+  script:
+    - |
+      set -euo pipefail
+
+      bash sentinel-ha/ci/lab.sh deploy 2>&1 |
+        tee deployment.log
+
+  artifacts:
+    when: always
+    paths:
+      - deployment.log
+    expire_in: 7 days
+
+validate-infrastructure:
+  stage: validate
+  script:
+    - bash sentinel-ha/ci/lab.sh validate
+
+.lab-drill:
+  stage: drills
+  dependencies: []
+  resource_group: redis-challenge-simple-docker-lab
+  interruptible: false
+  when: manual
+  allow_failure: true
+  timeout: 20m
+  artifacts:
+    when: always
+    expire_in: 7 days
+    paths:
+      - ha-results/
+
+redis-failover:
+  extends: .lab-drill
+  script:
+    - bash sentinel-ha/ci/lab.sh failover
+
+redis-load:
+  extends: .lab-drill
+  script:
+    - bash sentinel-ha/ci/lab.sh load
+
+redis-restore:
+  extends: .lab-drill
+  script:
+    - bash sentinel-ha/ci/lab.sh restore
