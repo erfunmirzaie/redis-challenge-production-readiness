@@ -52,4 +52,4 @@ without modifying the application source code.
 
 ## Reproduce
 
-Run scripts/test-app-ha.sh from the repository root.
+Run tests/integration/test-app-ha.sh from the repository root.

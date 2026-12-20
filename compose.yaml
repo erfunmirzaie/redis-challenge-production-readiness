@@ -1,66 +1,112 @@
 name: redis-challenge-simple
 
+x-node: &node
+  image: redis:7.4.12-alpine
+  restart: unless-stopped
+  environment:
+    REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
+  stop_grace_period: 60s
+  mem_limit: 768m
+  cpus: 1.0
+  logging:
+    driver: json-file
+    options: {max-size: "10m", max-file: "3"}
+  healthcheck: &ping
+    test: ["CMD-SHELL", 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep -qx PONG']
+    interval: 5s
+    timeout: 3s
+    retries: 6
+
 services:
 
   redis:
-    image: redis:7.4.12-alpine
-
-    restart: unless-stopped
-
-    command:
-      - redis-server
-      - --requirepass
-      - ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
-      - --appendonly
-      - "yes"
-      - --appendfsync
-      - everysec
-      - --maxmemory
-      - 256mb
-      - --maxmemory-policy
-      - noeviction
-
-    environment:
-      REDIS_PASSWORD: ${REDIS_PASSWORD}
-
+    <<: *node
+    command: ["sh", "/start.sh", "seed"]
+    networks:
+      backend:
+        ipv4_address: 172.29.231.11
     volumes:
       - redis-data:/data
+      - ./infrastructure/redis/start.sh:/start.sh:ro
 
+  redis2:
+    <<: *node
+    command: ["sh", "/start.sh", "replica"]
     networks:
-      - backend
+      backend:
+        ipv4_address: 172.29.231.12
+    volumes:
+      - redis2-data:/data
+      - ./infrastructure/redis/start.sh:/start.sh:ro
 
+  redis3:
+    <<: *node
+    command: ["sh", "/start.sh", "replica"]
+    networks:
+      backend:
+        ipv4_address: 172.29.231.13
+    volumes:
+      - redis3-data:/data
+      - ./infrastructure/redis/start.sh:/start.sh:ro
+
+  sentinel1:
+    <<: *node
+    command: ["sh", "/start.sh", "sentinel"]
+    networks:
+      backend:
+        ipv4_address: 172.29.231.21
+    volumes:
+      - sentinel1-data:/data
+      - ./infrastructure/redis/start.sh:/start.sh:ro
+    mem_limit: 128m
     healthcheck:
-      test:
-        - CMD-SHELL
-        - REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep -qx PONG
-      interval: 10s
-      timeout: 3s
-      retries: 5
-      start_period: 5s
+      <<: *ping
+      test: ["CMD-SHELL", 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli -p 26379 sentinel ckquorum shopmaster | grep -q "^OK"']
 
-    mem_limit: 768m
-    cpus: 1.0
+  sentinel2:
+    <<: *node
+    command: ["sh", "/start.sh", "sentinel"]
+    networks:
+      backend:
+        ipv4_address: 172.29.231.22
+    volumes:
+      - sentinel2-data:/data
+      - ./infrastructure/redis/start.sh:/start.sh:ro
+    mem_limit: 128m
+    healthcheck:
+      <<: *ping
+      test: ["CMD-SHELL", 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli -p 26379 sentinel ckquorum shopmaster | grep -q "^OK"']
 
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"
+  sentinel3:
+    <<: *node
+    command: ["sh", "/start.sh", "sentinel"]
+    networks:
+      backend:
+        ipv4_address: 172.29.231.23
+    volumes:
+      - sentinel3-data:/data
+      - ./infrastructure/redis/start.sh:/start.sh:ro
+    mem_limit: 128m
+    healthcheck:
+      <<: *ping
+      test: ["CMD-SHELL", 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli -p 26379 sentinel ckquorum shopmaster | grep -q "^OK"']
 
   app: &app-common
-    image: ${APP_IMAGE:-shop-catalog-simple:1.0.0}
+    image: ${APP_IMAGE:-shop-catalog-simple:ha-1}
 
     restart: unless-stopped
 
     depends_on:
-      redis:
-        condition: service_healthy
+      sentinel1: {condition: service_started}
+      sentinel2: {condition: service_started}
+      sentinel3: {condition: service_started}
+
 
     environment:
       ASPNETCORE_ENVIRONMENT: Production
       ASPNETCORE_URLS: http://0.0.0.0:8080
 
-      Redis__ConnectionString: redis:6379
+      Redis__ConnectionString: "sentinel1:26379,sentinel2:26379,sentinel3:26379,serviceName=shopmaster"
       Redis__Password: ${REDIS_PASSWORD}
       Redis__AbortOnConnectFail: "false"
       Redis__RequiredForReadiness: "true"
@@ -222,7 +268,55 @@ services:
 
     depends_on:
       redis:
-        condition: service_healthy
+        condition: service_started
+
+    networks:
+      - backend
+
+    mem_limit: 128m
+    cpus: 0.25
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  redis2-exporter:
+    image: quay.io/oliver006/redis_exporter:v1.86.0
+    restart: unless-stopped
+
+    environment:
+      REDIS_ADDR: redis://redis2:6379
+      REDIS_PASSWORD: "${REDIS_PASSWORD:?Redis password is required}"
+
+    depends_on:
+      redis2:
+        condition: service_started
+
+    networks:
+      - backend
+
+    mem_limit: 128m
+    cpus: 0.25
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  redis3-exporter:
+    image: quay.io/oliver006/redis_exporter:v1.86.0
+    restart: unless-stopped
+
+    environment:
+      REDIS_ADDR: redis://redis3:6379
+      REDIS_PASSWORD: "${REDIS_PASSWORD:?Redis password is required}"
+
+    depends_on:
+      redis3:
+        condition: service_started
 
     networks:
       - backend
@@ -269,9 +363,18 @@ services:
 networks:
   backend:
     driver: bridge
+    ipam:
+      config:
+        - subnet: 172.29.231.0/24
+          ip_range: 172.29.231.128/25
 
 volumes:
   alertmanager-data:
   prometheus-data:
   grafana-data:
   redis-data:
+  redis2-data:
+  redis3-data:
+  sentinel1-data:
+  sentinel2-data:
+  sentinel3-data:

@@ -28,13 +28,13 @@ groups:
         annotations:
           summary: "Blackbox probe scrape failed"
 
-      - alert: RedisUnavailable
+      - alert: RedisNodeUnavailable
         expr: redis_up{job="redis"} == 0
         for: 30s
         labels:
           severity: critical
         annotations:
-          summary: "Redis is unavailable"
+          summary: "Redis node {{ $labels.instance }} is unavailable"
 
       - alert: RedisExporterDown
         expr: up{job="redis"} == 0
@@ -72,3 +72,71 @@ groups:
           severity: critical
         annotations:
           summary: "Application HTTP 5xx error rate exceeds 5%"
+
+      - alert: SentinelEndpointDown
+        expr: probe_success{job="sentinel-tcp"} == 0 or up{job="sentinel-tcp"} == 0
+        for: 15s
+        labels:
+          severity: warning
+        annotations:
+          summary: "Check Sentinel endpoint {{ $labels.instance }}"
+
+      - alert: RedisReplicationDegraded
+        expr: max(redis_connected_slaves{job="redis"}) < 2
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Redis has fewer than two connected replicas"
+
+  - name: shop-sentinel-ha
+    rules:
+    - alert: RedisPrimaryCountInvalid
+      expr: (count(redis_instance_info{job="redis",role="master"} == 1) or vector(0)) != 1
+      for: 30s
+      labels:
+        severity: critical
+      annotations:
+        summary: Expected exactly one observed Redis primary. Check exporter health and role labels.
+    - alert: RedisReplicaLinksMissing
+      expr: (sum(redis_master_link_up{job="redis"}) or vector(0)) < 2
+      for: 1m
+      labels:
+        severity: warning
+      annotations:
+        summary: Fewer than two replica links are reporting up
+    - alert: RedisReplicaLagHigh
+      expr: redis_connected_slave_lag_seconds{job="redis"} > 5
+      for: 1m
+      labels:
+        severity: warning
+      annotations:
+        summary: Replica acknowledgement lag exceeds 5 seconds on {{ $labels.instance }}
+    - alert: RedisMemoryPressure
+      expr: 100 * redis_memory_used_bytes{job="redis"} / (redis_memory_max_bytes{job="redis"} > 0) > 85
+      for: 5m
+      labels:
+        severity: warning
+      annotations:
+        summary: Redis memory above 85% on {{ $labels.instance }}
+    - alert: SentinelTcpMajorityUnreachable
+      expr: (sum(probe_success{job="sentinel-tcp"}) or vector(0)) < 2
+      for: 30s
+      labels:
+        severity: critical
+      annotations:
+        summary: Blackbox reaches fewer than two Sentinels. Verify CKQUORUM.
+    - alert: ShopRedisDisconnected
+      expr: redis_connected{job="shop-catalog"} == 0
+      for: 30s
+      labels:
+        severity: critical
+      annotations:
+        summary: '{{ $labels.instance }} has lost Redis connectivity'
+    - alert: RedisPrimaryChanged
+      expr: changes((max by(instance) (redis_instance_info{job="redis",role="master"} == 1) or on(instance) (0 * redis_up{job="redis"}))[3m:15s]) > 0 and on(instance) (redis_instance_info{job="redis",role="master"} == 1)
+      for: 0s
+      labels:
+        severity: info
+      annotations:
+        summary: Observed primary role change to {{ $labels.instance }}. Verify Sentinel logs.

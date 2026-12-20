@@ -6,7 +6,7 @@ Execute commands from the repository root.
 
 ```bash
 docker compose ps
-./scripts/verify-lab.sh
+./scripts/validation/verify-lab.sh
 ```
 
 Check monitoring interfaces:
@@ -38,7 +38,7 @@ the affected application.
 ```bash
 docker compose up -d --no-deps --pull never app
 docker compose ps
-./scripts/smoke-test.sh
+./scripts/validation/smoke-test.sh
 ```
 
 Use app2 instead of app when the second replica is affected.
@@ -70,42 +70,21 @@ Validate Nginx configuration before restarting or reloading it.
 
 ```bash
 docker compose exec -T nginx nginx -t
-./scripts/verify-lab.sh
+./scripts/validation/verify-lab.sh
 ```
 
-## 4. Redis Failure
+## 4. Redis or Sentinel failure
 
-### Symptoms
-
-- RedisUnavailable alert.
-- HTTP readiness failures.
-- Cart API unavailable.
-
-### Diagnosis
+Check RedisNodeUnavailable, RedisReplicationDegraded and SentinelEndpointDown alerts. Identify the elected primary before taking action.
 
 ```bash
-docker compose ps -a redis
-docker compose logs --tail=100 redis
-
-docker compose exec -T redis sh -ec '
-    export REDISCLI_AUTH="$REDIS_PASSWORD"
-    redis-cli PING
-    redis-cli INFO persistence
-    redis-cli INFO memory
-'
+docker compose ps -a
+docker compose logs --tail=100 redis redis2 redis3 sentinel1 sentinel2 sentinel3
+bash scripts/validation/redis-ha.sh primary
+bash scripts/validation/redis-ha.sh check
 ```
 
-### Recovery
-
-```bash
-docker compose up -d --pull never redis
-./scripts/verify-lab.sh
-```
-
-Do not delete the Redis volume.
-
-Redis persistence improves recoverability but does not
-provide automatic Redis failover.
+If there is no majority, preserve the current data and restore Sentinel connectivity first. Do not assume the service named redis is primary. Follow [quorum and recovery procedures](operations.md). Confirm two linked replicas, quorum and a successful cart write before closing the incident.
 
 ## 5. High Latency and Error Rate
 
@@ -140,8 +119,8 @@ Review the deployment.log artifact in GitLab.
 
 ```bash
 docker compose ps
-./scripts/capture-deployment-state.sh
-./scripts/smoke-test.sh
+./scripts/deployment/capture-deployment-state.sh
+./scripts/validation/smoke-test.sh
 ```
 
 If automatic rollback fails, identify the previous verified
@@ -155,13 +134,13 @@ Do not restart both application replicas simultaneously.
 Create a Redis backup:
 
 ```bash
-./scripts/backup-redis.sh
+./scripts/backup/backup-redis.sh
 ```
 
 Validate an existing backup:
 
 ```bash
-./scripts/test-redis-restore.sh BACKUP_DIRECTORY CART_ID EXPECTED_QUANTITY
+./tests/integration/test-redis-restore.sh BACKUP_DIRECTORY CART_ID EXPECTED_QUANTITY
 ```
 
 The restoration test uses an isolated Redis container.
@@ -185,15 +164,15 @@ After diagnosing and correcting the issue, restart only
 the affected monitoring component.
 
 ```bash
-./scripts/verify-lab.sh
+./scripts/validation/verify-lab.sh
 ```
 
 ## 9. Host Recovery
 
-After Docker and the host network have recovered:
+After Docker and the host network have recovered, confirm the original private .env, bind paths and all persistent volumes are present before starting the deployment.
 
 ```bash
-./scripts/bootstrap.sh
+./scripts/setup/bootstrap.sh
 ```
 
 Validate application connectivity and persistent storage.

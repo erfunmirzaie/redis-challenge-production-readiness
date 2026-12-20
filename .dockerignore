@@ -33,7 +33,11 @@ docs/
 infrastructure/
 helm/
 observability/
-load-tests/
+tests/performance/
+tests/integration/
+.gitlab/
+.ha-ci.*/
+ha-results/
 scripts/
 
 # Docker Compose
@@ -42,7 +46,7 @@ compose.yml
 docker-compose.yml
 docker-compose.yaml
 
-# Redis HA infrastructure
+# Exclude a previous local installation
 sentinel-ha/
 
 # Backups and runtime files

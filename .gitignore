@@ -497,13 +497,13 @@ $RECYCLE.BIN/
 appendonlydir/
 
 # Local monitoring backups
-sentinel-ha/ha-monitoring-backup.*/
+ha-monitoring-backup.*/
 
 # Temporary monitoring installer
-sentinel-ha/redis-ha-monitoring/
+redis-ha-monitoring/
 
-# Runtime test evidence
-sentinel-ha/docs/testing/evidence/
+!scripts/backup/
+!scripts/backup/*.sh
 
 # Logs
 *.log
@@ -518,5 +518,5 @@ sentinel-ha/docs/testing/evidence/
 docs/testing/evidence/
 
 # CI temporary files
-sentinel-ha/.ha-ci.*/
+.ha-ci.*/
 ha-results/
